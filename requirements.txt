@@ -1,0 +1,11 @@
+ollama
+chromadb
+pypdf
+python-docx
+pandas
+openpyxl
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+httpx
