@@ -1,6 +1,7 @@
 # rag.py
 import ollama
-from common import CHAT_MODEL, NUM_CTX, retrieve
+
+from common import CHAT_MODEL, NUM_CTX, page_label, retrieve
 
 SYSTEM = (
     "You answer questions using only the provided context. "
@@ -11,7 +12,10 @@ SYSTEM = (
 
 def ask(question: str) -> str:
     hits = retrieve(question, k=4)
-    context = "\n\n".join(f"[{h['source']}:{h['chunk']}]\n{h['text']}" for h in hits)
+    context = "\n\n".join(
+        f"[{h['source']}:{h['chunk']}]{' (' + page_label(h) + ')' if page_label(h) else ''}\n{h['text']}"
+        for h in hits
+    )
     resp = ollama.chat(
         model=CHAT_MODEL,
         messages=[
