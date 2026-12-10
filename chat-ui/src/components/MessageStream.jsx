@@ -9,26 +9,15 @@ import {
   ChevronRight,
   Copy,
   FileSearch,
+  ImageOff,
+  Table2,
 } from "lucide-react";
-
-/**
- * Convert bare `[file:chunk]` citation tags into internal markdown links
- * `#cite-<encodedSource>::<chunk>` while skipping fenced and inline code.
- */
-function linkifyCitations(markdown) {
-  if (!markdown) return "";
-  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
-  return segments
-    .map((segment, idx) => {
-      if (idx % 2 === 1) return segment; // code block or inline code
-      return segment.replace(
-        /\[([^\]\n]+?):(\d+)\](?!\()/g,
-        (_, source, chunk) =>
-          `[${source}:${chunk}](#cite-${encodeURIComponent(source.trim())}::${chunk})`
-      );
-    })
-    .join("");
-}
+import {
+  knownLabelsFor,
+  linkifyCitations,
+  parseCitationHref,
+  resolveCitation,
+} from "../citations";
 
 function CopyAnswerButton({ text }) {
   const [copied, setCopied] = useState(false);
@@ -64,15 +53,26 @@ function CopyAnswerButton({ text }) {
   );
 }
 
-function SearchTrace({ searches, passageCount }) {
+function SearchTrace({ searches, tableQueries, passageCount }) {
   const [expanded, setExpanded] = useState(false);
-  if (!searches || searches.length === 0) return null;
+  const total = (searches?.length || 0) + (tableQueries?.length || 0);
+  if (total === 0) return null;
+
+  const parts = [];
+  if (searches?.length) {
+    parts.push(`Searched ${searches.length} ${searches.length === 1 ? "query" : "queries"}`);
+  }
+  if (tableQueries?.length) {
+    parts.push(`${tableQueries.length} table ${tableQueries.length === 1 ? "lookup" : "lookups"}`);
+  }
+  parts.push(`${passageCount} ${passageCount === 1 ? "passage" : "passages"}`);
 
   return (
     <div className="mb-2.5">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
         className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-[#57534E] transition-colors hover:bg-[#F2EFE9] hover:text-[#1C1917]"
       >
         {expanded ? (
@@ -81,18 +81,21 @@ function SearchTrace({ searches, passageCount }) {
           <ChevronRight className="h-3.5 w-3.5" />
         )}
         <FileSearch className="h-3.5 w-3.5 text-[#1F5E4B]" />
-        <span className="tabular-nums">
-          Searched {searches.length} {searches.length === 1 ? "query" : "queries"} ·{" "}
-          {passageCount} {passageCount === 1 ? "passage" : "passages"}
-        </span>
+        <span className="tabular-nums">{parts.join(" · ")}</span>
       </button>
 
       {expanded && (
         <div className="mt-1.5 rounded-lg border border-[#E4DFD5] bg-[#F2EFE9]/70 px-3 py-2">
           <ul className="space-y-1 font-mono text-[11.5px] text-[#57534E]">
-            {searches.map((q, idx) => (
-              <li key={idx} className="truncate">
+            {(searches || []).map((q, idx) => (
+              <li key={`s${idx}`} className="truncate">
                 search_docs(&quot;{q}&quot;)
+              </li>
+            ))}
+            {(tableQueries || []).map((q, idx) => (
+              <li key={`t${idx}`} className="flex items-center gap-1.5 truncate">
+                <Table2 className="h-3 w-3 shrink-0" />
+                table_query({q})
               </li>
             ))}
           </ul>
@@ -108,8 +111,8 @@ function AssistantEntry({
   onSelectCitation,
 }) {
   const processed = useMemo(
-    () => linkifyCitations(message.content),
-    [message.content]
+    () => linkifyCitations(message.content, knownLabelsFor(message.sources)),
+    [message.content, message.sources]
   );
 
   if (message.error) {
@@ -128,6 +131,7 @@ function AssistantEntry({
     <article className="group">
       <SearchTrace
         searches={message.searches}
+        tableQueries={message.tableQueries}
         passageCount={message.sources?.length || 0}
       />
 
@@ -136,36 +140,51 @@ function AssistantEntry({
           remarkPlugins={[remarkGfm]}
           components={{
             a({ href, children, ...props }) {
-              if (href && href.startsWith("#cite-")) {
-                const payload = href.slice("#cite-".length);
-                const sep = payload.lastIndexOf("::");
-                const source = decodeURIComponent(payload.slice(0, sep));
-                const chunk = Number(payload.slice(sep + 2));
+              const cited = parseCitationHref(href);
+              if (cited) {
+                const { source, chunk } = cited;
+                const verified = Boolean(resolveCitation(cited, message.sources || []));
                 const isSelected =
                   activeCitation &&
                   activeCitation.source === source &&
                   Number(activeCitation.chunk) === chunk;
 
+                let tone = "border-[#C5DDD4] bg-[#EAF3EF] text-[#174A3B] hover:bg-[#DCECE5]";
+                if (isSelected) tone = "border-[#1F5E4B] bg-[#1F5E4B] text-white";
+                else if (!verified) tone = "border-[#EADBA8] bg-[#FEF7E0] text-[#854D0E] hover:bg-[#FDF0C4]";
+
                 return (
                   <button
                     type="button"
+                    title={
+                      verified
+                        ? "Show the cited passage"
+                        : "Not one of the passages retrieved for this answer"
+                    }
                     onClick={() =>
                       onSelectCitation({ source, chunk }, message.sources || [])
                     }
-                    className={`mx-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11.5px] font-medium leading-none transition-colors ${
-                      isSelected
-                        ? "border-[#1F5E4B] bg-[#1F5E4B] text-white"
-                        : "border-[#C5DDD4] bg-[#EAF3EF] text-[#174A3B] hover:bg-[#DCECE5]"
-                    }`}
+                    className={`mx-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11.5px] font-medium leading-none transition-colors ${tone}`}
                   >
                     [{children}]
+                    {!verified && <span className="ml-1">?</span>}
                   </button>
                 );
               }
               return (
-                <a href={href} target="_blank" rel="noreferrer" {...props}>
+                <a href={href} target="_blank" rel="noreferrer noopener" {...props}>
                   {children}
                 </a>
+              );
+            },
+            // Never load images from answers: a planted document could ask the model
+            // to put private text into an image URL, which the browser would fetch.
+            img({ alt }) {
+              return (
+                <span className="inline-flex items-center gap-1 rounded border border-[#E4DFD5] bg-[#F2EFE9] px-1.5 py-0.5 text-xs text-[#78716C]">
+                  <ImageOff className="h-3 w-3" />
+                  {alt ? `Image not loaded: ${alt}` : "Image not loaded"}
+                </span>
               );
             },
           }}

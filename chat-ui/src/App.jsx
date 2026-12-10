@@ -4,28 +4,42 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  RefreshCw,
   X,
 } from "lucide-react";
+import { apiRequest } from "./api";
 import CitationInspector from "./components/CitationInspector";
 import Composer from "./components/Composer";
 import MessageStream from "./components/MessageStream";
 import SourcesSidebar from "./components/SourcesSidebar";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const STATUS_POLL_MS = 20000;
+
+function describeFileProblems(problems) {
+  if (!problems?.length) return null;
+  return problems.map((p) => `${p.name}: ${p.error}`).join(" · ");
+}
 
 export default function App() {
-  const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
+  // The current chat session lives in a ref so replies to an old thread can be
+  // recognised and dropped after "New thread".
+  const sessionRef = useRef(crypto.randomUUID());
+  const abortRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
 
   const [status, setStatus] = useState({
-    ollama_ok: true,
-    chat_model: "llama3.1:8b",
-    embed_model: "nomic-embed-text",
+    ollama_ok: null, // null = not checked yet
+    chat_model: "",
+    embed_model: "",
     chunk_count: 0,
     documents: [],
+    needs_reindex: false,
+    reindex_reasons: [],
+    max_upload_mb: null,
   });
+  const [backendOk, setBackendOk] = useState(null);
 
   // null = all documents active; string[] = explicit subset
   const [selectedSources, setSelectedSources] = useState(null);
@@ -41,20 +55,44 @@ export default function App() {
 
   const bottomRef = useRef(null);
 
+  const applyStatus = useCallback((data) => {
+    setBackendOk(true);
+    setStatus((prev) => ({ ...prev, ...data }));
+  }, []);
+
   const refreshStatus = useCallback(async () => {
     try {
-      const res = await fetch(`${API}/status`);
-      if (!res.ok) throw new Error(`Status check failed (HTTP ${res.status})`);
-      const data = await res.json();
-      setStatus(data);
+      applyStatus(await apiRequest("/status"));
     } catch {
-      setStatus((prev) => ({ ...prev, ollama_ok: false }));
+      setBackendOk(false);
     }
-  }, []);
+  }, [applyStatus]);
 
   useEffect(() => {
     refreshStatus();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") refreshStatus();
+    }, STATUS_POLL_MS);
+    function onVisible() {
+      if (document.visibilityState === "visible") refreshStatus();
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refreshStatus]);
+
+  // Drop selections for documents that no longer exist (deleted, renamed, re-indexed).
+  useEffect(() => {
+    setSelectedSources((prev) => {
+      if (prev === null) return prev;
+      const names = new Set(status.documents.map((d) => d.name));
+      const next = prev.filter((n) => names.has(n));
+      if (next.length === prev.length) return prev;
+      return next.length === names.size && names.size > 0 ? null : next;
+    });
+  }, [status.documents]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -94,15 +132,14 @@ export default function App() {
     try {
       const form = new FormData();
       files.forEach((f) => form.append("files", f));
-      const res = await fetch(`${API}/upload`, {
-        method: "POST",
-        body: form,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || `Upload failed (HTTP ${res.status})`);
+      const data = await apiRequest("/upload", { method: "POST", body: form });
+      applyStatus(data);
+      const problems = describeFileProblems(data.errors);
+      if (problems) {
+        setBannerError(
+          data.uploaded?.length ? `Some files need attention: ${problems}` : `No files were added: ${problems}`
+        );
       }
-      setStatus(data);
       if (selectedSources !== null && data.uploaded?.length) {
         setSelectedSources((prev) =>
           Array.from(new Set([...(prev || []), ...data.uploaded]))
@@ -119,14 +156,9 @@ export default function App() {
     setBannerError(null);
     setDeletingName(name);
     try {
-      const res = await fetch(`${API}/docs/${encodeURIComponent(name)}`, {
-        method: "DELETE",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || `Delete failed (HTTP ${res.status})`);
-      }
-      setStatus(data);
+      const path = name.split("/").map(encodeURIComponent).join("/");
+      const data = await apiRequest(`/docs/${path}`, { method: "DELETE" });
+      applyStatus(data);
       if (selectedSources !== null) {
         setSelectedSources((prev) => (prev || []).filter((n) => n !== name));
       }
@@ -141,12 +173,10 @@ export default function App() {
     setBannerError(null);
     setReindexing(true);
     try {
-      const res = await fetch(`${API}/reindex`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || `Re-index failed (HTTP ${res.status})`);
-      }
-      setStatus(data);
+      const data = await apiRequest("/reindex", { method: "POST" });
+      applyStatus(data);
+      const problems = describeFileProblems(data.errors);
+      if (problems) setBannerError(`Re-indexed, but some files were skipped: ${problems}`);
     } catch (err) {
       setBannerError(err.message);
     } finally {
@@ -165,21 +195,18 @@ export default function App() {
     setMessages((m) => [...m, { role: "user", content: text }]);
     setLoading(true);
 
+    const mySession = sessionRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const isStale = () => sessionRef.current !== mySession;
+
     try {
-      const res = await fetch(`${API}/chat`, {
+      const data = await apiRequest("/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          message: text,
-          sources: selectedSources,
-        }),
+        json: { session_id: mySession, message: text, sources: selectedSources },
+        signal: controller.signal,
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `HTTP ${res.status}`);
-      }
-      const data = await res.json();
+      if (isStale()) return;
       const sources = data.sources || [];
       setMessages((m) => [
         ...m,
@@ -188,6 +215,7 @@ export default function App() {
           content: data.answer,
           sources,
           searches: data.searches || [],
+          tableQueries: data.table_queries || [],
         },
       ]);
       if (sources.length > 0) {
@@ -195,21 +223,29 @@ export default function App() {
         setActiveCitation({ source: sources[0].source, chunk: sources[0].chunk });
       }
     } catch (err) {
+      if (err?.name === "AbortError" || isStale()) return;
+      if (err?.unreachable) setBackendOk(false);
       setMessages((m) => [
         ...m,
         {
           role: "assistant",
-          content: `${err.message}. Verify FastAPI (port 8000) and Ollama (port 11434) are running.`,
+          content: err.message,
           error: true,
         },
       ]);
     } finally {
-      setLoading(false);
+      if (!isStale()) {
+        setLoading(false);
+        abortRef.current = null;
+      }
     }
   }
 
   function handleNewThread() {
-    setSessionId(crypto.randomUUID());
+    abortRef.current?.abort();
+    abortRef.current = null;
+    sessionRef.current = crypto.randomUUID();
+    setLoading(false);
     setMessages([]);
     setActiveCitation(null);
     setInspectorSources([]);
@@ -249,6 +285,8 @@ export default function App() {
         reindexing={reindexing}
         deletingName={deletingName}
         ollamaOk={status.ollama_ok}
+        backendOk={backendOk}
+        maxUploadMb={status.max_upload_mb}
         chatModel={status.chat_model}
         embedModel={status.embed_model}
         isOpen={leftOpen}
@@ -319,6 +357,27 @@ export default function App() {
               className="rounded p-0.5 hover:bg-[#FEE4E2]"
             >
               <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {status.needs_reindex && (
+          <div className="flex items-center justify-between gap-3 border-b border-[#EADBA8] bg-[#FEF7E0] px-4 py-2 text-xs text-[#854D0E]">
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate" title={status.reindex_reasons.join("; ")}>
+                The index is out of date ({status.reindex_reasons.join("; ")}). Answers may miss or
+                mis-cite documents until you re-index.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleReindex}
+              disabled={reindexing || uploading}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#854D0E] px-2.5 py-1 font-medium text-white hover:bg-[#713F12] disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${reindexing ? "animate-spin" : ""}`} />
+              {reindexing ? "Re-indexing" : "Re-index now"}
             </button>
           </div>
         )}

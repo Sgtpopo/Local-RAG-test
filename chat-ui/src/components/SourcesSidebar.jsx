@@ -40,6 +40,8 @@ export default function SourcesSidebar({
   reindexing,
   deletingName,
   ollamaOk,
+  backendOk,
+  maxUploadMb,
   chatModel,
   embedModel,
   isOpen,
@@ -50,6 +52,11 @@ export default function SourcesSidebar({
   const [confirmDelete, setConfirmDelete] = useState(null);
 
   const allSelected = selectedSources === null;
+
+  let health = { tone: "pending", label: "Checking…" };
+  if (backendOk === false) health = { tone: "bad", label: "Backend offline (port 8000)" };
+  else if (ollamaOk === false) health = { tone: "bad", label: "Ollama offline" };
+  else if (backendOk && ollamaOk) health = { tone: "ok", label: "Local Ollama ready" };
   const activeCount = allSelected ? documents.length : selectedSources.length;
 
   function handleDrop(e) {
@@ -132,7 +139,8 @@ export default function SourcesSidebar({
             <span>{uploading ? "Indexing files…" : "Add files"}</span>
           </button>
           <p className="mt-1.5 text-[11px] text-[#78716C]">
-            Drop PDF, DOCX, CSV, XLSX, MD, TXT
+            Drop PDF, DOCX, CSV, XLS(X), MD, TXT
+            {maxUploadMb ? ` · up to ${maxUploadMb} MB each` : ""}
           </p>
         </div>
       </div>
@@ -221,7 +229,7 @@ export default function SourcesSidebar({
                         onClick={() => setConfirmDelete(doc.name)}
                         title={`Remove ${doc.name}`}
                         aria-label={`Remove ${doc.name}`}
-                        className="mt-0.5 shrink-0 rounded p-1 text-[#78716C] opacity-0 transition-opacity hover:bg-[#EAE5DC] hover:text-[#B42318] focus-visible:opacity-100 group-hover:opacity-100"
+                        className="mt-0.5 shrink-0 rounded p-1 text-[#78716C] transition-opacity hover:bg-[#EAE5DC] hover:text-[#B42318] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -266,20 +274,24 @@ export default function SourcesSidebar({
           <div className="flex items-center gap-1.5">
             <span
               className={`inline-block h-2 w-2 rounded-full ${
-                ollamaOk ? "bg-[#1F5E4B]" : "bg-[#B42318]"
+                health.tone === "ok"
+                  ? "bg-[#1F5E4B]"
+                  : health.tone === "bad"
+                  ? "bg-[#B42318]"
+                  : "bg-[#A8A092]"
               }`}
             />
-            <span className="font-medium text-[#1C1917]">
-              {ollamaOk ? "Local Ollama ready" : "Ollama offline"}
-            </span>
+            <span className="font-medium text-[#1C1917]">{health.label}</span>
           </div>
           <span className="font-mono text-[#78716C] tabular-nums">
             {chunkCount} chunks
           </span>
         </div>
-        <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#78716C]">
-          {chatModel || "llama3.1:8b"} · {embedModel || "nomic-embed-text"}
-        </p>
+        {chatModel && (
+          <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#78716C]">
+            {chatModel} · {embedModel}
+          </p>
+        )}
       </div>
     </aside>
   );

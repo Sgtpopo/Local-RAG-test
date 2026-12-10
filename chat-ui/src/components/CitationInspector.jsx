@@ -1,27 +1,5 @@
-import { FileText, X } from "lucide-react";
-
-function findMatchingPassage(activeCitation, sources) {
-  if (!activeCitation || !sources?.length) return null;
-  const exact = sources.find(
-    (s) =>
-      s.source === activeCitation.source &&
-      Number(s.chunk) === Number(activeCitation.chunk)
-  );
-  if (exact) return exact;
-
-  // Fallback if model omitted sheet suffix or chunk offset slightly
-  return (
-    sources.find(
-      (s) =>
-        s.source.split("#")[0] === activeCitation.source.split("#")[0] &&
-        Number(s.chunk) === Number(activeCitation.chunk)
-    ) ||
-    sources.find(
-      (s) => s.source.split("#")[0] === activeCitation.source.split("#")[0]
-    ) ||
-    sources[0]
-  );
-}
+import { AlertTriangle, FileText, X } from "lucide-react";
+import { pageLabel, resolveCitation } from "../citations";
 
 function similarityPercent(distance) {
   if (typeof distance !== "number" || Number.isNaN(distance)) return null;
@@ -37,7 +15,8 @@ export default function CitationInspector({
 }) {
   if (!isOpen) return null;
 
-  const activePassage = findMatchingPassage(activeCitation, sources);
+  const activePassage = resolveCitation(activeCitation, sources);
+  const unmatched = Boolean(activeCitation) && !activePassage;
   const matchPct = activePassage ? similarityPercent(activePassage.distance) : null;
 
   const content = (
@@ -62,7 +41,7 @@ export default function CitationInspector({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        {!activePassage ? (
+        {!activePassage && !unmatched ? (
           <div className="py-10 text-center">
             <div className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4DFD5] bg-[#FAF9F6] text-[#57534E]">
               <FileText className="h-4 w-4" />
@@ -78,7 +57,22 @@ export default function CitationInspector({
           </div>
         ) : (
           <div className="space-y-5">
+            {unmatched && (
+              <div className="flex gap-2.5 rounded-lg border border-[#EADBA8] bg-[#FEF7E0] p-3.5 text-[13px] leading-relaxed text-[#854D0E]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>
+                  This answer cites{" "}
+                  <span className="font-mono font-medium">
+                    {activeCitation.source}:{activeCitation.chunk}
+                  </span>
+                  , but no passage with that label was retrieved for it. Treat that claim as
+                  unverified.
+                </p>
+              </div>
+            )}
+
             {/* Active Passage Box */}
+            {activePassage && (
             <div>
               <div className="mb-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -90,6 +84,7 @@ export default function CitationInspector({
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] text-[#57534E] tabular-nums">
                     Chunk #{activePassage.chunk}
+                    {pageLabel(activePassage) && ` · ${pageLabel(activePassage)}`}
                   </p>
                 </div>
                 {matchPct !== null && (
@@ -103,9 +98,10 @@ export default function CitationInspector({
                 {activePassage.text}
               </div>
             </div>
+            )}
 
             {/* Other Retrieved Passages in This Turn */}
-            {sources.length > 1 && (
+            {sources.length > (activePassage ? 1 : 0) && (
               <div>
                 <h3 className="mb-2 text-xs font-semibold text-[#57534E]">
                   Retrieved in this answer
@@ -113,6 +109,7 @@ export default function CitationInspector({
                 <ul className="space-y-1.5">
                   {sources.map((item) => {
                     const isCurrent =
+                      Boolean(activePassage) &&
                       item.source === activePassage.source &&
                       Number(item.chunk) === Number(activePassage.chunk);
                     const pct = similarityPercent(item.distance);
@@ -136,6 +133,9 @@ export default function CitationInspector({
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate font-mono text-[11.5px] font-medium text-[#1C1917]">
                               {item.source}:{item.chunk}
+                              {pageLabel(item) && (
+                                <span className="font-normal text-[#78716C]"> · {pageLabel(item)}</span>
+                              )}
                             </span>
                             {pct !== null && (
                               <span className="shrink-0 font-mono text-[11px] text-[#78716C] tabular-nums">
