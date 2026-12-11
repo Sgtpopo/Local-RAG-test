@@ -24,3 +24,7 @@ chat-ui/.env.local
 *.log
 .DS_Store
 Thumbs.db
+
+# Uploads in progress and test caches
+docs/.upload-*
+.pytest_cache/
