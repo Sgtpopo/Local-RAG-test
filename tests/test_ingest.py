@@ -106,3 +106,12 @@ def test_rebuild_removes_legacy_collection(docs):
     (docs / "a.txt").write_text("hi")
     ingest.rebuild_index()
     assert "docs" not in [c.name for c in common.client().list_collections()]
+
+
+def test_sql_and_example_files_are_indexed_and_retrieved(docs):
+    (docs / "A4_G05_roles.sql").write_text("CREATE ROLE rag_reader LOGIN;\nGRANT SELECT ON loans TO rag_reader;")
+    (docs / "A3_app.env.example").write_text("DB_HOST=localhost\nDB_PORT=5432")
+    result = ingest.rebuild_index()
+    assert set(result["indexed"]) == {"A3_app.env.example", "A4_G05_roles.sql"}
+    hits = common.retrieve("CREATE ROLE rag_reader", k=2)
+    assert hits[0]["source"] == "A4_G05_roles.sql"

@@ -15,7 +15,7 @@ from chromadb.errors import NotFoundError
 
 CHAT_MODEL = os.getenv("CHAT_MODEL", "llama2")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
-NUM_CTX = int(os.getenv("NUM_CTX", "4096"))  # Default fits llama2 (4K); raise to 8192 for Llama 3+
+NUM_CTX = int(os.getenv("NUM_CTX", "8192"))  # Baseline exam context window; lower to 4096 if RAM is tight
 
 # Paths are anchored to the project folder so the app works no matter which
 # directory it is started from. Both can be overridden in .env.

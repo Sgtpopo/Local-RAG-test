@@ -17,7 +17,7 @@ log = logging.getLogger("local_rag.ingest")
 
 BATCH = 32
 TABULAR = {".csv", ".xlsx", ".xls"}
-TEXT = {".pdf", ".md", ".txt", ".docx"}
+TEXT = {".pdf", ".md", ".txt", ".docx", ".sql", ".example"}
 SUPPORTED_EXTS = TEXT | TABULAR
 
 

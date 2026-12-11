@@ -116,7 +116,7 @@ Then open **`http://localhost:5173`** in your browser.
 ## Adding Your Own Documents
 
 - **Via Web UI:** Drag and drop files into the **Documents** sidebar (or click **Add files**). Uploaded files are saved to `docs/` and indexed immediately.
-- **Via Folder:** Drop `.pdf`, `.docx`, `.csv`, `.xlsx`, `.xls`, `.md`, or `.txt` files into `docs/` (subfolders are fine) and click **Re-index** in the UI (or run `python ingest.py`). Files and folders whose names start with `.` are ignored.
+- **Via Folder:** Drop `.pdf`, `.docx`, `.csv`, `.xlsx`, `.xls`, `.md`, `.txt`, `.sql`, or `.example` files into `docs/` (subfolders are fine) and click **Re-index** in the UI (or run `python ingest.py`). Files and folders whose names start with `.` are ignored.
 - **Scoping:** Uncheck files in the sidebar to restrict searches to a specific subset of documents.
 - **Uploads are safe to retry:** a file is only replaced once the new version has been read and embedded. If it can't be read (or Ollama is down), the previous version and its chunks stay as they were.
 

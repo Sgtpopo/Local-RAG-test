@@ -22,7 +22,7 @@ function getFileIcon(ext) {
   if (ext === ".csv" || ext === ".xlsx" || ext === ".xls") {
     return FileSpreadsheet;
   }
-  if (ext === ".pdf" || ext === ".docx" || ext === ".md" || ext === ".txt") {
+  if (ext === ".pdf" || ext === ".docx" || ext === ".md" || ext === ".txt" || ext === ".sql" || ext === ".example") {
     return FileText;
   }
   return File;
@@ -149,7 +149,7 @@ export default function SourcesSidebar({
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".pdf,.docx,.csv,.xlsx,.xls,.md,.txt"
+            accept=".pdf,.docx,.csv,.xlsx,.xls,.md,.txt,.sql,.example"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -163,7 +163,7 @@ export default function SourcesSidebar({
             <span>{uploading ? "Indexing files…" : "Add files"}</span>
           </button>
           <p className="mt-1.5 text-[11px] text-[#78716C]">
-            Drop PDF, DOCX, CSV, XLS(X), MD, TXT
+            Drop PDF, DOCX, CSV, XLS(X), MD, TXT, SQL
             {maxUploadMb ? ` · up to ${maxUploadMb} MB each` : ""}
           </p>
         </div>
