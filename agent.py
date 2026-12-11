@@ -28,6 +28,12 @@ SYSTEM = (
     "For greetings or general chat, answer directly without searching."
 )
 
+PLAIN_RAG_SYSTEM = (
+    "You answer questions using only the provided context. "
+    "If the context does not contain the answer, say you don't know. "
+    "Cite sources as [file:chunk] using the exact labels shown in the context."
+)
+
 
 def _get(message, key, default=None):
     if isinstance(message, dict):
@@ -156,6 +162,50 @@ def call_tool(tools: dict, name: str, args) -> str:
         return f"Error: bad arguments for {name}: {exc}"
 
 
+def _is_tools_unsupported(exc: ollama.ResponseError) -> bool:
+    return "does not support tools" in (exc.error or str(exc)).lower()
+
+
+def _plain_rag_fallback(messages: list, sources: list[str] | None, on_hits, on_search) -> str:
+    """Single-search fallback for models without native tool calling (such as llama2)."""
+    question = ""
+    last_user_idx = -1
+    for idx in range(len(messages) - 1, -1, -1):
+        if _get(messages[idx], "role") == "user":
+            question = str(_get(messages[idx], "content") or "").strip()
+            last_user_idx = idx
+            break
+
+    prior = [
+        {"role": _get(m, "role"), "content": _get(m, "content") or ""}
+        for m in messages[:max(0, last_user_idx)]
+        if _get(m, "role") in ("user", "assistant") and not _get(m, "tool_calls")
+    ]
+
+    hits = []
+    if question:
+        if on_search:
+            on_search(question)
+        hits = retrieve(question, k=DEFAULT_K, sources=sources)
+        if hits and on_hits:
+            on_hits(hits)
+
+    context = _format_hits(hits) if hits else "No relevant passages found."
+    fallback_messages = [
+        {"role": "system", "content": PLAIN_RAG_SYSTEM},
+        *prior,
+        {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
+    ]
+    resp = ollama.chat(
+        model=CHAT_MODEL,
+        messages=fallback_messages,
+        options={"num_ctx": NUM_CTX, "temperature": 0.2},
+    )
+    answer = _get(resp.message, "content") or ""
+    messages.append({"role": "assistant", "content": answer})
+    return answer
+
+
 def run_agent_with_trace(messages: list, sources: list[str] | None = None) -> dict:
     """Run the tool-calling loop and return answer, retrieved chunks, and search queries.
 
@@ -186,13 +236,22 @@ def run_agent_with_trace(messages: list, sources: list[str] | None = None) -> di
     )
 
     answer = "Stopped: too many search steps without a final answer."
-    for _ in range(MAX_STEPS):
-        resp = ollama.chat(
-            model=CHAT_MODEL,
-            messages=messages,
-            tools=list(tools.values()),
-            options={"num_ctx": NUM_CTX, "temperature": 0.2},
-        )
+    for step in range(MAX_STEPS):
+        try:
+            resp = ollama.chat(
+                model=CHAT_MODEL,
+                messages=messages,
+                tools=list(tools.values()),
+                options={"num_ctx": NUM_CTX, "temperature": 0.2},
+            )
+        except ollama.ResponseError as exc:
+            if step == 0 and _is_tools_unsupported(exc):
+                log.info("Model %s does not support tools; falling back to plain RAG.", CHAT_MODEL)
+                answer = _plain_rag_fallback(
+                    messages, sources, on_hits=on_hits, on_search=searches.append
+                )
+                break
+            raise
         msg = resp.message
         messages.append(msg)
         if not msg.tool_calls:

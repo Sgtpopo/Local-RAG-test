@@ -35,16 +35,17 @@ Pull the embedding model and a chat model that fits your laptop's RAM:
 
 ```bash
 ollama pull nomic-embed-text
-ollama pull llama3.1:8b
+ollama pull llama2
 ```
 
 **Choosing a chat model for your laptop:**
 
 | Laptop RAM | Recommended `CHAT_MODEL` | Download Size | Notes |
 | :--- | :--- | :---: | :--- |
-| **8 GB** | `llama3.2:3b` | ~2 GB | Lighter model; best with `rag.py` or short queries |
-| **16 GB (default)** | `llama3.1:8b` | ~4.9 GB | Default; reliable tool calling for `agent.py` |
-| **24 GB+ / Large GPU** | `gpt-oss:20b` | ~14 GB | Strongest reasoning & tool use |
+| **8 GB (default)** | `llama2` | ~3.8 GB | Default; runs automatically via plain-RAG fallback in UI & CLI |
+| **8 GB (tool calling)** | `llama3.2:3b` | ~2 GB | Lighter model with native tool calling (`search_docs` + `table_query`) |
+| **16 GB** | `llama3.1:8b` | ~4.9 GB | Strong tool calling and `table_query` support (`NUM_CTX=8192`) |
+| **24 GB+ / Large GPU** | `gpt-oss:20b` | ~14 GB | Strongest reasoning & tool use (`NUM_CTX=8192`) |
 
 To use a different model or custom Ollama port, copy `.env.example` to `.env` and edit it:
 ```bash

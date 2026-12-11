@@ -223,3 +223,31 @@ def test_unexpected_errors_are_json(api_client, monkeypatch):
     assert r.status_code == 500
     assert r.json()["detail"] == "Internal error: boom"
     assert r.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
+def test_plain_rag_fallback_when_tools_unsupported(api_client, docs, monkeypatch):
+    (docs / "policy.txt").write_text("late penalty is three percent")
+    ingest.rebuild_index()
+    calls = _script(
+        monkeypatch,
+        [
+            ollama.ResponseError("registry.ollama.ai/library/llama2:latest does not support tools", status_code=400),
+            chat_reply("Three percent [policy.txt:0]"),
+        ],
+    )
+    r = api_client.post("/chat", json={"session_id": "l2", "message": "What is the penalty?"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["answer"] == "Three percent [policy.txt:0]"
+    assert body["searches"] == ["What is the penalty?"]
+    assert body["sources"][0]["source"] == "policy.txt"
+    assert len(calls) == 2
+    assert "Context:" in calls[1][-1]["content"]
+    assert [m["role"] for m in api.sessions["l2"]] == ["system", "user", "assistant"]
+
+
+def test_non_tool_ollama_response_error_returns_502(api_client, monkeypatch):
+    _script(monkeypatch, [ollama.ResponseError("model 'missing' not found", status_code=404)])
+    r = api_client.post("/chat", json={"session_id": "m", "message": "hi"})
+    assert r.status_code == 502
+    assert "Ollama error:" in r.json()["detail"]
