@@ -139,6 +139,7 @@ class ChatIn(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=20_000)
     sources: list[str] | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 def _session(session_id: str) -> list:
@@ -157,6 +158,31 @@ def _check_ollama() -> bool:
         return res.status_code == 200
     except Exception:
         return False
+
+
+def _is_embed_model(name: str) -> bool:
+    base = name.split(":", 1)[0].rsplit("/", 1)[-1].lower()
+    embed_base = EMBED_MODEL.split(":", 1)[0].rsplit("/", 1)[-1].lower()
+    if base == embed_base:
+        return True
+    return any(tok in base for tok in ("embed", "bge-", "nomic-embed", "mxbai-embed"))
+
+
+def _list_ollama_models() -> list[dict]:
+    try:
+        res = httpx.get(f"{OLLAMA_HOST}/api/tags", timeout=1.5)
+        if res.status_code != 200:
+            return []
+        models = res.json().get("models") or []
+    except Exception:
+        return []
+    out = []
+    for m in models:
+        name = (m or {}).get("name")
+        if not name or _is_embed_model(name):
+            continue
+        out.append({"name": name, "size_bytes": int(m.get("size") or 0)})
+    return sorted(out, key=lambda item: item["name"].lower())
 
 
 def _legacy_chunks() -> int:
@@ -208,6 +234,7 @@ def _build_status() -> dict:
         "ollama_ok": _check_ollama(),
         "chat_model": CHAT_MODEL,
         "embed_model": EMBED_MODEL,
+        "available_models": _list_ollama_models(),
         "chunk_count": len(metas),
         "documents": documents,
         "needs_reindex": bool(reasons),
@@ -326,7 +353,7 @@ def chat(body: ChatIn):
     mark = len(history)
     history.append({"role": "user", "content": body.message})
     try:
-        return run_agent_with_trace(history, sources=body.sources)
+        return run_agent_with_trace(history, sources=body.sources, model=body.model)
     except BaseException:
         # Leave the session as it was so a failed turn cannot corrupt later ones.
         del history[mark:]

@@ -1,5 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  Check,
+  ChevronsUpDown,
   File,
   FileSpreadsheet,
   FileText,
@@ -43,13 +45,35 @@ export default function SourcesSidebar({
   backendOk,
   maxUploadMb,
   chatModel,
+  availableModels = [],
+  onSelectModel,
   embedModel,
   isOpen,
   onClose,
 }) {
   const fileInputRef = useRef(null);
+  const modelMenuRef = useRef(null);
   const [dragging, setDragging] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    function onPointerDown(e) {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target)) {
+        setModelMenuOpen(false);
+      }
+    }
+    function onKeyDown(e) {
+      if (e.key === "Escape") setModelMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelMenuOpen]);
 
   const allSelected = selectedSources === null;
 
@@ -268,7 +292,7 @@ export default function SourcesSidebar({
         )}
       </div>
 
-      {/* Footer Local Status */}
+      {/* Footer Local Status & Model Switcher */}
       <div className="border-t border-[#E4DFD5] px-4 py-2.5 text-[11px] text-[#57534E]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
@@ -287,9 +311,77 @@ export default function SourcesSidebar({
             {chunkCount} chunks
           </span>
         </div>
-        {chatModel && (
-          <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#78716C]">
-            {chatModel} · {embedModel}
+
+        {(chatModel || availableModels.length > 0) && (
+          <div ref={modelMenuRef} className="relative mt-2">
+            {modelMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Select Ollama chat model"
+                className="absolute bottom-full left-0 right-0 z-50 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-[#DDD7CB] bg-white p-1 shadow-[0_6px_18px_rgba(28,25,23,0.10)]"
+              >
+                <p className="px-2 py-1 text-[10.5px] font-medium text-[#78716C]">
+                  Switch chat model
+                </p>
+                {(availableModels.length > 0
+                  ? availableModels
+                  : [{ name: chatModel, size_bytes: 0 }]
+                ).map((m) => {
+                  const isActive = m.name === chatModel;
+                  return (
+                    <button
+                      key={m.name}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        onSelectModel?.(m.name);
+                        setModelMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                        isActive
+                          ? "bg-[#EAF3EF] text-[#174A3B]"
+                          : "text-[#1C1917] hover:bg-[#F2EFE9]"
+                      }`}
+                    >
+                      <span className="truncate font-mono text-[11.5px] font-medium">
+                        {m.name}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {m.size_bytes > 0 && (
+                          <span className="font-mono text-[10.5px] text-[#78716C] tabular-nums">
+                            {formatBytes(m.size_bytes)}
+                          </span>
+                        )}
+                        {isActive && (
+                          <Check className="h-3.5 w-3.5 text-[#1F5E4B]" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setModelMenuOpen((v) => !v)}
+              aria-haspopup="listbox"
+              aria-expanded={modelMenuOpen}
+              title="Switch Ollama chat model"
+              className="flex w-full items-center justify-between gap-2 rounded-md border border-[#DDD7CB] bg-[#FAF9F6] px-2.5 py-1.5 text-left transition-colors hover:border-[#1F5E4B]/50 hover:bg-white"
+            >
+              <span className="truncate font-mono text-[11.5px] font-medium text-[#1C1917]">
+                {chatModel || "Select model"}
+              </span>
+              <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[#78716C]" />
+            </button>
+          </div>
+        )}
+
+        {embedModel && (
+          <p className="mt-1.5 truncate font-mono text-[10px] text-[#78716C]">
+            Embed: {embedModel}
           </p>
         )}
       </div>

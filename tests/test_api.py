@@ -251,3 +251,17 @@ def test_non_tool_ollama_response_error_returns_502(api_client, monkeypatch):
     r = api_client.post("/chat", json={"session_id": "m", "message": "hi"})
     assert r.status_code == 502
     assert "Ollama error:" in r.json()["detail"]
+
+
+def test_chat_model_override(api_client, monkeypatch):
+    seen_models = []
+
+    def fake_chat(**kwargs):
+        seen_models.append(kwargs["model"])
+        return chat_reply("Hello from custom model")
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+    r = api_client.post("/chat", json={"session_id": "sw", "message": "hi", "model": "llama3.1:8b"})
+    assert r.status_code == 200
+    assert r.json()["answer"] == "Hello from custom model"
+    assert seen_models == ["llama3.1:8b"]

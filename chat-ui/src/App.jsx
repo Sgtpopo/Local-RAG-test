@@ -14,6 +14,15 @@ import MessageStream from "./components/MessageStream";
 import SourcesSidebar from "./components/SourcesSidebar";
 
 const STATUS_POLL_MS = 20000;
+const MODEL_STORAGE_KEY = "local_desk_model";
+
+function loadSavedModel() {
+  try {
+    return localStorage.getItem(MODEL_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
 
 function describeFileProblems(problems) {
   if (!problems?.length) return null;
@@ -33,12 +42,14 @@ export default function App() {
     ollama_ok: null, // null = not checked yet
     chat_model: "",
     embed_model: "",
+    available_models: [],
     chunk_count: 0,
     documents: [],
     needs_reindex: false,
     reindex_reasons: [],
     max_upload_mb: null,
   });
+  const [selectedModel, setSelectedModel] = useState(loadSavedModel);
   const [backendOk, setBackendOk] = useState(null);
 
   // null = all documents active; string[] = explicit subset
@@ -203,7 +214,12 @@ export default function App() {
     try {
       const data = await apiRequest("/chat", {
         method: "POST",
-        json: { session_id: mySession, message: text, sources: selectedSources },
+        json: {
+          session_id: mySession,
+          message: text,
+          sources: selectedSources,
+          model: activeModel || undefined,
+        },
         signal: controller.signal,
       });
       if (isStale()) return;
@@ -259,6 +275,25 @@ export default function App() {
     setRightOpen(true);
   }
 
+  function handleSelectModel(modelName) {
+    setSelectedModel(modelName);
+    try {
+      localStorage.setItem(MODEL_STORAGE_KEY, modelName);
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  const installedNames = (status.available_models || []).map((m) => m.name);
+  const activeModel =
+    installedNames.length > 0
+      ? installedNames.includes(selectedModel)
+        ? selectedModel
+        : installedNames.includes(status.chat_model)
+        ? status.chat_model
+        : status.chat_model || installedNames[0]
+      : selectedModel || status.chat_model;
+
   const totalDocs = status.documents.length;
   const scopedCount =
     selectedSources === null ? totalDocs : selectedSources.length;
@@ -287,7 +322,9 @@ export default function App() {
         ollamaOk={status.ollama_ok}
         backendOk={backendOk}
         maxUploadMb={status.max_upload_mb}
-        chatModel={status.chat_model}
+        chatModel={activeModel}
+        availableModels={status.available_models || []}
+        onSelectModel={handleSelectModel}
         embedModel={status.embed_model}
         isOpen={leftOpen}
         onClose={() => setLeftOpen(false)}

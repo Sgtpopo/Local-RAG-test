@@ -166,8 +166,15 @@ def _is_tools_unsupported(exc: ollama.ResponseError) -> bool:
     return "does not support tools" in (exc.error or str(exc)).lower()
 
 
-def _plain_rag_fallback(messages: list, sources: list[str] | None, on_hits, on_search) -> str:
+def _plain_rag_fallback(
+    messages: list,
+    sources: list[str] | None,
+    on_hits,
+    on_search,
+    model: str | None = None,
+) -> str:
     """Single-search fallback for models without native tool calling (such as llama2)."""
+    active_model = (model or CHAT_MODEL).strip() or CHAT_MODEL
     question = ""
     last_user_idx = -1
     for idx in range(len(messages) - 1, -1, -1):
@@ -197,7 +204,7 @@ def _plain_rag_fallback(messages: list, sources: list[str] | None, on_hits, on_s
         {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
     ]
     resp = ollama.chat(
-        model=CHAT_MODEL,
+        model=active_model,
         messages=fallback_messages,
         options={"num_ctx": NUM_CTX, "temperature": 0.2},
     )
@@ -206,11 +213,16 @@ def _plain_rag_fallback(messages: list, sources: list[str] | None, on_hits, on_s
     return answer
 
 
-def run_agent_with_trace(messages: list, sources: list[str] | None = None) -> dict:
+def run_agent_with_trace(
+    messages: list,
+    sources: list[str] | None = None,
+    model: str | None = None,
+) -> dict:
     """Run the tool-calling loop and return answer, retrieved chunks, and search queries.
 
     messages is updated in place: the answer is appended and older turns are compacted.
     """
+    active_model = (model or CHAT_MODEL).strip() or CHAT_MODEL
     searches: list[str] = []
     table_queries: list[str] = []
     seen_chunks: dict[tuple[str, int], dict] = {}
@@ -239,16 +251,20 @@ def run_agent_with_trace(messages: list, sources: list[str] | None = None) -> di
     for step in range(MAX_STEPS):
         try:
             resp = ollama.chat(
-                model=CHAT_MODEL,
+                model=active_model,
                 messages=messages,
                 tools=list(tools.values()),
                 options={"num_ctx": NUM_CTX, "temperature": 0.2},
             )
         except ollama.ResponseError as exc:
             if step == 0 and _is_tools_unsupported(exc):
-                log.info("Model %s does not support tools; falling back to plain RAG.", CHAT_MODEL)
+                log.info("Model %s does not support tools; falling back to plain RAG.", active_model)
                 answer = _plain_rag_fallback(
-                    messages, sources, on_hits=on_hits, on_search=searches.append
+                    messages,
+                    sources,
+                    on_hits=on_hits,
+                    on_search=searches.append,
+                    model=active_model,
                 )
                 break
             raise
